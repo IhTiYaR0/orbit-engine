@@ -1,0 +1,49 @@
+--- a/third_party/blink/renderer/core/timezone/timezone_controller.cc
++++ b/third_party/blink/renderer/core/timezone/timezone_controller.cc
+@@ -84,6 +84,20 @@
+   }
+ }
+ 
++// Orbit: fixed timezone for this browser profile, from --orbit-timezone=Area/City.
++// Applied to the whole renderer process before any script runs; host timezone
++// changes are then ignored so the profile always reports the same timezone.
++bool g_orbit_timezone_locked = false;
++
++String OrbitTimezoneId() {
++  const base::CommandLine* command_line =
++      base::CommandLine::ForCurrentProcess();
++  if (!command_line->HasSwitch("orbit-timezone")) {
++    return String();
++  }
++  return String::FromUtf8(command_line->GetSwitchValueASCII("orbit-timezone"));
++}
++
+ void NotifyTimezoneChangeOnMainThread() {
+   Thread::MainThread()
+       ->Scheduler()
+@@ -96,6 +110,15 @@
+ 
+ TimeZoneController::TimeZoneController() {
+   DCHECK(IsMainThread());
++  const String orbit_timezone = OrbitTimezoneId();
++  if (!orbit_timezone.empty()) {
++    std::unique_ptr<icu::TimeZone> timezone(icu::TimeZone::createTimeZone(
++        icu::UnicodeString(orbit_timezone.Ascii().data(), -1, US_INV)));
++    if (timezone && !(*timezone == icu::TimeZone::getUnknown())) {
++      icu::TimeZone::adoptDefault(timezone.release());
++      g_orbit_timezone_locked = true;
++    }
++  }
+   if (!base::FeatureList::IsEnabled(kLazyBlinkTimezoneInit)) {
+     host_timezone_id_ = GetCurrentTimezoneId();
+   }
+@@ -250,6 +273,9 @@
+ 
+ void TimeZoneController::OnTimeZoneChange(const String& timezone_id) {
+   DCHECK(IsMainThread());
++  if (g_orbit_timezone_locked) {
++    return;  // Orbit: the profile keeps its own timezone.
++  }
+ 
+   base::AutoLock locker(instance().lock_);
+ 
