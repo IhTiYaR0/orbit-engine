@@ -41,7 +41,7 @@ jobs:
           $patch = 'C:\Program Files\Git\usr\bin\patch.exe'
           foreach ($p in '${{ inputs.patches }}'.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) {
             Write-Host "Applying $p"
-            & $patch -p1 --forward --no-backup-if-mismatch -i "C:\ungoogled-chromium-windows\patches\$p"
+            & $patch -p1 --ignore-whitespace --forward --no-backup-if-mismatch -i "C:\ungoogled-chromium-windows\patches\$p"
             if ($LASTEXITCODE -ne 0) { throw "patch failed: $p" }
           }
       - name: Run Stage
