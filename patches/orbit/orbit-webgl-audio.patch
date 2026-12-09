@@ -1,0 +1,153 @@
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -31,6 +31,7 @@
+ #include <utility>
+ 
+ #include "base/bit_cast.h"
++#include "base/command_line.h"
+ #include "base/byte_size.h"
+ #include "base/compiler_specific.h"
+ #include "base/feature_list.h"
+@@ -39,6 +40,7 @@
+ #include "base/metrics/histogram_macros.h"
+ #include "base/notimplemented.h"
+ #include "base/numerics/checked_math.h"
++#include "base/strings/string_number_conversions.h"
+ #include "base/strings/stringprintf.h"
+ #include "base/synchronization/lock.h"
+ #include "base/task/single_thread_task_runner.h"
+@@ -5377,6 +5379,28 @@
+   ReadPixelsHelper(x, y, width, height, format, type, pixels.Get(), 0);
+ }
+ 
++namespace {
++// Orbit: постоянный для окружения шум отпечатка (--orbit-seed).
++uint64_t OrbitMix(uint64_t x) {
++  x += 0x9e3779b97f4a7c15ULL;
++  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
++  x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
++  return x ^ (x >> 31);
++}
++uint64_t OrbitSeed() {
++  static const uint64_t seed = [] {
++    uint64_t v = 0;
++    const base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
++    if (!cl->HasSwitch("orbit-seed") ||
++        !base::StringToUint64(cl->GetSwitchValueASCII("orbit-seed"), &v)) {
++      return uint64_t{0};
++    }
++    return v;
++  }();
++  return seed;
++}
++}  // namespace
++
+ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
+                                                  GLint y,
+                                                  GLsizei width,
+@@ -5453,6 +5477,31 @@
+     }
+     ContextGL()->ReadPixels(x, y, width, height, format, type, data);
+   }
++  // Orbit: у каждого окружения своя, но постоянная «3D-картинка»: младший бит
++  // одного канала у ~1/24 пикселей. Зависит от координат, а не от области чтения.
++  const uint64_t orbit_seed = OrbitSeed();
++  if (orbit_seed && format == GL_RGBA && type == GL_UNSIGNED_BYTE && width > 0 &&
++      height > 0 && !buffer.has_value()) {
++    const size_t row = static_cast<size_t>(width) * 4;
++    if (row * static_cast<size_t>(height) <= buffer_size.ValueOrDie()) {
++      for (GLsizei r = 0; r < height; ++r) {
++        for (GLsizei c = 0; c < width; ++c) {
++          const uint64_t h = OrbitMix(orbit_seed ^ OrbitMix(
++              (static_cast<uint64_t>(static_cast<uint32_t>(y + r)) << 32) |
++              static_cast<uint32_t>(x + c)));
++          if (h % 24 != 0) {
++            continue;
++          }
++          const size_t at = static_cast<size_t>(r) * row + static_cast<size_t>(c) * 4;
++          UNSAFE_TODO({
++            if (data[at + 3] != 0) {  // прозрачные пиксели не трогаем
++              data[at + (h >> 8) % 3] ^= 1;
++            }
++          });
++        }
++      }
++    }
++  }
+ }
+ 
+ void WebGLRenderingContextBase::RenderbufferStorageImpl(
+--- a/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc
++++ b/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc
+@@ -27,9 +27,11 @@
+ 
+ #include <optional>
+ 
++#include "base/command_line.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/metrics/histogram_macros.h"
+ #include "base/numerics/safe_conversions.h"
++#include "base/strings/string_number_conversions.h"
+ #include "media/base/audio_glitch_info.h"
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
+@@ -38,6 +40,7 @@
+ #include "third_party/blink/renderer/core/dom/dom_exception.h"
+ #include "third_party/blink/renderer/core/execution_context/execution_context.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
++#include "third_party/blink/renderer/modules/webaudio/audio_buffer.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_listener.h"
+ #include "third_party/blink/renderer/modules/webaudio/deferred_task_handler.h"
+ #include "third_party/blink/renderer/modules/webaudio/offline_audio_completion_event.h"
+@@ -56,6 +59,28 @@
+ namespace blink {
+ 
+ namespace {
++// Orbit: постоянный для окружения шум отпечатка (--orbit-seed).
++uint64_t OrbitMix(uint64_t x) {
++  x += 0x9e3779b97f4a7c15ULL;
++  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
++  x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
++  return x ^ (x >> 31);
++}
++uint64_t OrbitSeed() {
++  static const uint64_t seed = [] {
++    uint64_t v = 0;
++    const base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
++    if (!cl->HasSwitch("orbit-seed") ||
++        !base::StringToUint64(cl->GetSwitchValueASCII("orbit-seed"), &v)) {
++      return uint64_t{0};
++    }
++    return v;
++  }();
++  return seed;
++}
++}  // namespace
++
++namespace {
+ 
+ OfflineAudioContext* CreateOfflineAudioContext(
+     ExecutionContext* context,
+@@ -577,6 +602,22 @@
+   Member<AudioBuffer> rendered_buffer = pending_render_targets_.front();
+ 
+   CHECK(rendered_buffer);
++  // Orbit: свой для окружения «звуковой отпечаток» — неслышимое (~1e-6)
++  // постоянное изменение результата офлайн-рендера.
++  if (const uint64_t orbit_seed = OrbitSeed()) {
++    for (unsigned ch = 0; ch < rendered_buffer->numberOfChannels(); ++ch) {
++      NotShared<DOMFloat32Array> arr = rendered_buffer->getChannelData(ch);
++      if (!arr) {
++        continue;
++      }
++      base::span<float> samples = arr->AsSpan();
++      for (size_t i = 0; i < samples.size(); ++i) {
++        const uint64_t h = OrbitMix(orbit_seed ^ OrbitMix((uint64_t{ch} << 40) | i));
++        const double u = static_cast<double>(h >> 11) * (1.0 / 9007199254740992.0);
++        samples[i] = static_cast<float>(samples[i] * (1.0 + (u - 0.5) * 4e-6));
++      }
++    }
++  }
+   // Keep the target queued across `Resolve()` so synchronous thenable getters
+   // can enqueue more chunks without starting a duplicate render.
+   resolver->Resolve(rendered_buffer.Get());

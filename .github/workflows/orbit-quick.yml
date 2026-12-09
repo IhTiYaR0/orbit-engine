@@ -1,0 +1,132 @@
+name: orbit-quick
+# Быстрая пересборка Orbit: берёт почти готовую сборку из прошлого запуска
+# и докомпилирует только изменённые файлы (новые патчи из patches/orbit).
+on:
+  workflow_dispatch:
+    inputs:
+      from_run:
+        description: ID прошлого запуска с артефактом build-artifact
+        required: true
+      patches:
+        description: Новые патчи (пути внутри patches/, через пробел)
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  quick-1:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: 'recursive'
+      - name: Prepare
+        uses: ./.github/actions/prepare
+      - name: Fetch previous build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download ${{ inputs.from_run }} -R ${{ github.repository }} -n build-artifact -D C:\ungoogled-chromium-windows\build
+          if ($LASTEXITCODE -ne 0) { throw 'download failed' }
+          7z x C:\ungoogled-chromium-windows\build\artifacts.zip -oC:\ungoogled-chromium-windows\build -y
+          if ($LASTEXITCODE -ne 0) { throw 'extract failed' }
+          Remove-Item C:\ungoogled-chromium-windows\build\artifacts.zip
+      - name: Apply new patches
+        shell: pwsh
+        working-directory: C:\ungoogled-chromium-windows\build\src
+        run: |
+          $patch = 'C:\Program Files\Git\usr\bin\patch.exe'
+          foreach ($p in '${{ inputs.patches }}'.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) {
+            Write-Host "Applying $p"
+            & $patch -p1 --forward --no-backup-if-mismatch -i "C:\ungoogled-chromium-windows\patches\$p"
+            if ($LASTEXITCODE -ne 0) { throw "patch failed: $p" }
+          }
+      - name: Run Stage
+        id: stage
+        uses: ./.github/actions/stage
+        with:
+          finished: false
+          from_artifact: false
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+  quick-2:
+    needs: quick-1
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: 'recursive'
+      - name: Prepare
+        uses: ./.github/actions/prepare
+      - name: Run Stage
+        id: stage
+        uses: ./.github/actions/stage
+        with:
+          finished: ${{ join(needs.*.outputs.finished) }}
+          from_artifact: true
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+  quick-3:
+    needs: quick-2
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: 'recursive'
+      - name: Prepare
+        uses: ./.github/actions/prepare
+      - name: Run Stage
+        id: stage
+        uses: ./.github/actions/stage
+        with:
+          finished: ${{ join(needs.*.outputs.finished) }}
+          from_artifact: true
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+  quick-4:
+    needs: quick-3
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: 'recursive'
+      - name: Prepare
+        uses: ./.github/actions/prepare
+      - name: Run Stage
+        id: stage
+        uses: ./.github/actions/stage
+        with:
+          finished: ${{ join(needs.*.outputs.finished) }}
+          from_artifact: true
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+  quick-5:
+    needs: quick-4
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: 'recursive'
+      - name: Prepare
+        uses: ./.github/actions/prepare
+      - name: Run Stage
+        id: stage
+        uses: ./.github/actions/stage
+        with:
+          finished: ${{ join(needs.*.outputs.finished) }}
+          from_artifact: true
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+  complete:
+    needs: quick-5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ensure build finished
+        run: |
+          if [ "${{ needs.quick-5.outputs.finished }}" != "true" ]; then
+            echo "Build did not finish."
+            exit 1
+          fi
