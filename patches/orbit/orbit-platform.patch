@@ -1,0 +1,29 @@
+--- a/components/embedder_support/user_agent_utils.cc
++++ b/components/embedder_support/user_agent_utils.cc
+@@ -146,6 +146,26 @@
+ }
+ 
+ const std::string& GetWindowsPlatformVersion() {
++  // Orbit: версия Windows 11 для сайтов (Sec-CH-UA-Platform-Version), своя у окружения.
++  // Принимаем только вид «N.N.N», иначе — настоящая версия.
++  static const base::NoDestructor<std::string> orbit_version([] {
++    const std::string v = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++        "orbit-platform-version");
++    int dots = 0;
++    for (char c : v) {
++      if (c == '.') {
++        ++dots;
++      } else if (c < '0' || c > '9') {
++        return std::string();
++      }
++    }
++    return (dots == 2 && v.size() <= 11 && v.front() != '.' && v.back() != '.')
++               ? v
++               : std::string();
++  }());
++  if (!orbit_version->empty()) {
++    return *orbit_version;
++  }
+   return GetUniversalApiContractVersion();
+ }
+ #endif  // BUILDFLAG(IS_WIN)
