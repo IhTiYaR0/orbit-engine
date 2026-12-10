@@ -30,3 +30,4 @@ orbit/orbit-hardware.patch
 orbit/orbit-seed-noise.patch
 orbit/orbit-webgl-audio.patch
 orbit/orbit-platform.patch
+orbit/orbit-os.patch

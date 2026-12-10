@@ -1,0 +1,142 @@
+--- a/components/embedder_support/user_agent_utils.cc
++++ b/components/embedder_support/user_agent_utils.cc
+@@ -275,6 +275,17 @@
+   return shuffled_brand_version_list;
+ }
+ 
++// Orbit: какую систему показывать сайтам (--orbit-os=mac|linux; пусто — настоящую).
++// 0 — настоящая, 1 — macOS, 2 — Linux.
++int OrbitOs() {
++  static const int os = [] {
++    const std::string v =
++        base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("orbit-os");
++    return v == "mac" ? 1 : v == "linux" ? 2 : 0;
++  }();
++  return os;
++}
++
+ std::string GetUserAgentPlatform() {
+ #if BUILDFLAG(IS_WIN)
+   return "";
+@@ -296,6 +307,12 @@
+ }
+ 
+ std::string GetUnifiedPlatform() {
++  if (OrbitOs() == 1) {
++    return "Macintosh; Intel Mac OS X 10_15_7";  // Chrome на любом Mac пишет так
++  }
++  if (OrbitOs() == 2) {
++    return "X11; Linux x86_64";
++  }
+ #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_CHROMEOS)
+   // This constant is only used on Android (desktop) and Linux.
+   constexpr char kUnifiedPlatformChromeOSX64[] = "X11; CrOS x86_64 14541.0.0";
+@@ -590,6 +607,14 @@
+ }
+ 
+ std::string GetPlatformVersion() {
++  if (OrbitOs() == 1) {
++    std::string v = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++        "orbit-platform-version");
++    return v.empty() || v.size() > 11 ? std::string("15.7.0") : v;
++  }
++  if (OrbitOs() == 2) {
++    return std::string();  // Chrome на Linux версию системы не сообщает
++  }
+ #if BUILDFLAG(IS_ANDROID)
+   // For Android XR or desktop form factors, report a non-empty platform
+   // version when kAndroidDesktopUAPlatform is enabled to follow the spec:
+@@ -621,6 +646,12 @@
+ }
+ 
+ std::string GetPlatformForUAMetadata() {
++  if (OrbitOs() == 1) {
++    return "macOS";
++  }
++  if (OrbitOs() == 2) {
++    return "Linux";
++  }
+ #if BUILDFLAG(IS_ANDROID)
+   if (base::android::device_info::is_desktop() ||
+       base::android::device_info::is_xr()) {
+@@ -719,6 +750,12 @@
+ // Return the CPU architecture in Windows/Mac/POSIX/Fuchsia and the empty string
+ // on Android or if unknown.
+ std::string GetCpuArchitecture() {
++  if (OrbitOs() == 1) {
++    return "arm";  // Mac на Apple Silicon (M1–M4)
++  }
++  if (OrbitOs() == 2) {
++    return "x86";
++  }
+ #if BUILDFLAG(IS_WIN)
+   base::win::OSInfo::WindowsArchitecture windows_architecture =
+       base::win::OSInfo::GetInstance()->GetArchitecture();
+--- a/third_party/blink/renderer/core/frame/navigator_id.cc
++++ b/third_party/blink/renderer/core/frame/navigator_id.cc
+@@ -31,6 +31,7 @@
+ 
+ #include "third_party/blink/renderer/core/frame/navigator_id.h"
+ 
++#include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "build/build_config.h"
+ #include "third_party/blink/public/common/features.h"
+@@ -59,6 +60,21 @@
+ }
+ 
+ String NavigatorID::platform() const {
++  // Orbit: система, которую показываем сайтам (--orbit-os).
++  static const char* const orbit_platform = []() -> const char* {
++    const std::string v =
++        base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("orbit-os");
++    if (v == "mac") {
++      return "MacIntel";
++    }
++    if (v == "linux") {
++      return "Linux x86_64";
++    }
++    return nullptr;
++  }();
++  if (orbit_platform) {
++    return String(orbit_platform);
++  }
+ #if BUILDFLAG(IS_MAC)
+   // Match Safari and Mozilla on Mac x86.
+   return "MacIntel";
+--- a/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
++++ b/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "third_party/blink/renderer/modules/webgpu/gpu_adapter.h"
+ 
++#include "base/command_line.h"
++
+ #include "services/metrics/public/cpp/ukm_builders.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_object_builder.h"
+@@ -103,6 +105,14 @@
+     device_ = Format("0x{:08x}", info.deviceID);
+   }
+   description_ = String::FromUtf8(info.device);
++  // Orbit: профиль macOS — видеокарта Apple (Metal), как у настоящего Mac.
++  if (base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("orbit-os") ==
++      "mac") {
++    vendor_ = "apple";
++    architecture_ = "metal-3";
++    device_ = "";
++    description_ = "";
++  }
+   driver_ = String::FromUtf8(info.description);
+   if (supportsPropertiesD3D) {
+     d3d_shader_model_ = d3dProperties.shaderModel;
+--- a/content/browser/renderer_host/render_process_host_impl.cc
++++ b/content/browser/renderer_host/render_process_host_impl.cc
+@@ -3980,6 +3980,7 @@
+       "orbit-cpu-cores",
+       "orbit-device-memory",
+       "orbit-seed",
++      "orbit-os",
+       switches::kForceDeviceScaleFactor,
+       switches::kForceDisplayColorProfile,
+       switches::kForceHighContrast,
