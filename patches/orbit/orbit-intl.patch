@@ -1,0 +1,33 @@
+--- a/content/renderer/renderer_main.cc
++++ b/content/renderer/renderer_main.cc
+@@ -181,6 +181,20 @@
+   chromeos::system::EnableCoreSchedulingIfAvailable();
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
++  // Orbit: язык для сайтов (Intl, даты, числа) отдельно от языка меню браузера.
++  {
++    const std::string orbit_locale =
++        command_line.GetSwitchValueASCII("orbit-intl-locale");
++    if (!orbit_locale.empty()) {
++      std::optional<base::i18n::LanguageTag> orbit_tag =
++          base::i18n::GetLanguageTagFromString(orbit_locale);
++      if (orbit_tag.has_value()) {
++        base::i18n::SetDefaultIcuLocale(base::i18n::DefaultIcuLocaleSetterKey(),
++                                        *orbit_tag);
++      }
++    }
++  }
++
+   InitializeSkia();
+ 
+ #if !BUILDFLAG(IS_WIN) && !BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CHROMEOS)
+--- a/content/browser/renderer_host/render_process_host_impl.cc
++++ b/content/browser/renderer_host/render_process_host_impl.cc
+@@ -3981,6 +3981,7 @@
+       "orbit-device-memory",
+       "orbit-seed",
+       "orbit-os",
++      "orbit-intl-locale",
+       switches::kForceDeviceScaleFactor,
+       switches::kForceDisplayColorProfile,
+       switches::kForceHighContrast,
